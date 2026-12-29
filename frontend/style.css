@@ -653,13 +653,30 @@ body.resizing-h * {
 .table-header,
 .tally-row {
   display: grid;
-  grid-template-columns: 36px 1fr 252px 120px 124px 34px;
+  grid-template-columns: 36px minmax(110px, 1fr) 244px 108px 116px 32px;
   align-items: center;
   gap: 8px;
+  min-width: 600px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.table-header > div,
+.tally-row > div {
+  min-width: 0;
 }
 
 .table-header {
-  padding: 4px 8px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--panel);
+  padding: 6px 8px 8px 8px;
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
   font-weight: 700;
   font-size: 12px;
   color: var(--text);
@@ -672,20 +689,19 @@ body.resizing-h * {
   text-align: center;
 }
 
-.table-sep {
-  height: 1px;
-  background: var(--border);
-  margin: 4px 0 6px 0;
-}
-
 .tally-rows-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: auto;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
+
+.tally-rows-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-right: 4px;
 }
 
 .tally-row {
@@ -785,7 +801,8 @@ body.resizing-h * {
 .row-del {
   width: 24px;
   height: 24px;
-  margin-left: auto;
+  display: block;
+  margin: 0 auto;
   border: none;
   border-radius: 5px;
   background: #dc2626;

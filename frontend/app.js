@@ -464,7 +464,7 @@ function createTallyRowElement(idx) {
 }
 
 function renderTallyRows(rows) {
-  const container = document.getElementById("tally-rows-scroll");
+  const container = document.getElementById("tally-rows-list");
   while (state.rowDomCache.length < rows.length) {
     const idx = state.rowDomCache.length;
     const item = createTallyRowElement(idx);
