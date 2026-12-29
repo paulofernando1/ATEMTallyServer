@@ -179,11 +179,15 @@ jobs:
       - name: Run Tests
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-mmacosx-version-min=11.0"
+          CGO_LDFLAGS: "-framework UniformTypeIdentifiers -mmacosx-version-min=11.0"
         run: go test -v -count=1 ./...
 
       - name: Build Universal App Bundle (.app)
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-mmacosx-version-min=11.0"
+          CGO_LDFLAGS: "-framework UniformTypeIdentifiers -mmacosx-version-min=11.0"
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p build-mac/TallyServerPro.app/Contents/MacOS

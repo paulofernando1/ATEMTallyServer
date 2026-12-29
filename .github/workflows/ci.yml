@@ -92,11 +92,15 @@ jobs:
       - name: Run Tests
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-mmacosx-version-min=11.0"
+          CGO_LDFLAGS: "-framework UniformTypeIdentifiers -mmacosx-version-min=11.0"
         run: go test -v -count=1 ./...
 
       - name: Build Universal Binary (arm64 + amd64)
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-mmacosx-version-min=11.0"
+          CGO_LDFLAGS: "-framework UniformTypeIdentifiers -mmacosx-version-min=11.0"
         run: |
           GOOS=darwin GOARCH=arm64 go build -tags "desktop,production" -trimpath -ldflags "-s -w" -o TallyServerPro-arm64 .
           GOOS=darwin GOARCH=amd64 go build -tags "desktop,production" -trimpath -ldflags "-s -w" -o TallyServerPro-amd64 .
