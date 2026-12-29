@@ -59,6 +59,12 @@ MANIFEST
 *.manifest
 *.spec
 
+# Go / Windows Build Artifacts & Local Config Backups
+*.syso
+*.exe~
+winres/icon_256.png
+config.v1.backup.json
+
 # Logs, Configurações Locais e Variáveis de Ambiente
 *.log
 config.json.local

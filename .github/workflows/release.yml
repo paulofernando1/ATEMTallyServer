@@ -1,0 +1,278 @@
+name: Release Multi-Platform (Windows / Linux / macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v2.0.0)"
+        required: true
+        default: "v2.0.0"
+      publish_release:
+        description: "Publish GitHub Release (if false, only builds workflow artifacts)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Release Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Compute Version & Publish Flag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW_VER="${{ inputs.version }}"
+            PUB="${{ inputs.publish_release }}"
+          else
+            RAW_VER="${GITHUB_REF_NAME}"
+            PUB="true"
+          fi
+          if [[ "$RAW_VER" != v* ]]; then
+            RAW_VER="v${RAW_VER}"
+          fi
+          echo "version=${RAW_VER}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUB}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows (amd64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Generate Windows Icon & Version Resources
+        shell: pwsh
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          $goBin = Join-Path (go env GOPATH) "bin"
+          Add-Type -AssemblyName System.Drawing
+          $srcImg = [System.Drawing.Image]::FromFile("Tally.png")
+          $bmp = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.Clear([System.Drawing.Color]::Transparent)
+          $scale = [Math]::Min(256.0 / $srcImg.Width, 256.0 / $srcImg.Height)
+          $w = [int][Math]::Round($srcImg.Width * $scale)
+          $h = [int][Math]::Round($srcImg.Height * $scale)
+          $g.DrawImage($srcImg, [int]((256 - $w) / 2), [int]((256 - $h) / 2), $w, $h)
+          $bmp.Save("winres\icon_256.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose(); $srcImg.Dispose()
+          & (Join-Path $goBin "go-winres.exe") make --in "winres\winres.json" --arch amd64
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "0"
+        run: go test -v -count=1 ./...
+
+      - name: Build TallyServerPro.exe
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir release-out -Force | Out-Null
+          go build -tags "desktop,production" -trimpath -ldflags "-H windowsgui -s -w -X main.AppVersion=${{ needs.prepare.outputs.version }}" -o release-out/TallyServerPro.exe .
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-out/TallyServerPro.exe
+
+  build-linux:
+    name: Build Linux (amd64)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install GTK3 & WebKit2GTK Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test -v -count=1 ./...
+
+      - name: Build & Package Linux Tarball
+        env:
+          CGO_ENABLED: "1"
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p pkg-linux release-out
+          go build -tags "desktop,production,webkit2_41" -trimpath -ldflags "-s -w -X main.AppVersion=${VERSION}" -o pkg-linux/TallyServerPro .
+          chmod +x pkg-linux/TallyServerPro
+          cp Tally.png pkg-linux/Tally.png
+
+          cat << 'EOF' > pkg-linux/TallyServerPro.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Tally Server Pro
+          Comment=Broadcast Tally Signaling Hub (ATEM / OBS / vMix / Roland)
+          Exec=TallyServerPro
+          Icon=Tally
+          Terminal=false
+          Categories=AudioVideo;Video;Network;
+          EOF
+
+          cat << 'EOF' > pkg-linux/INSTALL_LINUX.txt
+          Tally Server Pro (Linux amd64)
+          ==============================
+          Runtime requirements (Ubuntu/Debian):
+            sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
+
+          Run:
+            ./TallyServerPro
+
+          Optional (USB Serial / Relays without sudo):
+            sudo usermod -aG dialout $USER
+
+          Configuration path:
+            ~/.config/TallyServerPro/config.json
+          EOF
+
+          tar -czvf "release-out/TallyServerPro-${VERSION}-linux-amd64.tar.gz" -C pkg-linux .
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-out/*.tar.gz
+
+  build-macos:
+    name: Build macOS (Universal arm64 + amd64)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test -v -count=1 ./...
+
+      - name: Build Universal App Bundle (.app)
+        env:
+          CGO_ENABLED: "1"
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p build-mac/TallyServerPro.app/Contents/MacOS
+          mkdir -p build-mac/TallyServerPro.app/Contents/Resources
+          mkdir -p release-out
+
+          GOOS=darwin GOARCH=arm64 go build -tags "desktop,production" -trimpath -ldflags "-s -w -X main.AppVersion=${VERSION}" -o build-mac/TallyServerPro-arm64 .
+          GOOS=darwin GOARCH=amd64 go build -tags "desktop,production" -trimpath -ldflags "-s -w -X main.AppVersion=${VERSION}" -o build-mac/TallyServerPro-amd64 .
+          lipo -create -output build-mac/TallyServerPro.app/Contents/MacOS/TallyServerPro build-mac/TallyServerPro-arm64 build-mac/TallyServerPro-amd64
+          chmod +x build-mac/TallyServerPro.app/Contents/MacOS/TallyServerPro
+          lipo -info build-mac/TallyServerPro.app/Contents/MacOS/TallyServerPro
+
+          # Generate .icns icon from Tally.png
+          mkdir -p build-mac/Tally.iconset
+          sips -z 16 16     Tally.png --out build-mac/Tally.iconset/icon_16x16.png
+          sips -z 32 32     Tally.png --out build-mac/Tally.iconset/icon_16x16@2x.png
+          sips -z 32 32     Tally.png --out build-mac/Tally.iconset/icon_32x32.png
+          sips -z 64 64     Tally.png --out build-mac/Tally.iconset/icon_32x32@2x.png
+          sips -z 128 128   Tally.png --out build-mac/Tally.iconset/icon_128x128.png
+          sips -z 256 256   Tally.png --out build-mac/Tally.iconset/icon_128x128@2x.png
+          sips -z 256 256   Tally.png --out build-mac/Tally.iconset/icon_256x256.png
+          sips -z 512 512   Tally.png --out build-mac/Tally.iconset/icon_256x256@2x.png
+          sips -z 512 512   Tally.png --out build-mac/Tally.iconset/icon_512x512.png
+          sips -z 1024 1024 Tally.png --out build-mac/Tally.iconset/icon_512x512@2x.png
+          iconutil -c icns build-mac/Tally.iconset -o build-mac/TallyServerPro.app/Contents/Resources/icon.icns
+
+          SHORT_VER="${VERSION#v}"
+          cat << EOF > build-mac/TallyServerPro.app/Contents/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Tally Server Pro</string>
+            <key>CFBundleDisplayName</key>
+            <string>Tally Server Pro</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.gandget.tallyserverpro</string>
+            <key>CFBundleVersion</key>
+            <string>${SHORT_VER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${SHORT_VER}</string>
+            <key>CFBundleExecutable</key>
+            <string>TallyServerPro</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>11.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSLocalNetworkUsageDescription</key>
+            <string>Tally Server Pro communicates with switchers, tally lamps, and mobile devices on your local network.</string>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - build-mac/TallyServerPro.app
+          ditto -c -k --sequesterRsrc --keepParent build-mac/TallyServerPro.app "release-out/TallyServerPro-${VERSION}-macos-universal.zip"
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-out/*.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows, build-linux, build-macos]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten Assets & Generate SHA256SUMS
+        run: |
+          mkdir -p dist-release
+          find release-assets -type f -exec mv -t dist-release {} +
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.version }}
+          name: Tally Server Pro ${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          files: dist-release/*

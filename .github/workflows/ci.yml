@@ -1,0 +1,104 @@
+name: CI (Windows / Linux / macOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  windows:
+    name: Build & Test (Windows amd64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install go-winres & Generate Windows Resources
+        shell: pwsh
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          $goBin = Join-Path (go env GOPATH) "bin"
+          Add-Type -AssemblyName System.Drawing
+          $srcImg = [System.Drawing.Image]::FromFile("Tally.png")
+          $bmp = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.Clear([System.Drawing.Color]::Transparent)
+          $scale = [Math]::Min(256.0 / $srcImg.Width, 256.0 / $srcImg.Height)
+          $w = [int][Math]::Round($srcImg.Width * $scale)
+          $h = [int][Math]::Round($srcImg.Height * $scale)
+          $g.DrawImage($srcImg, [int]((256 - $w) / 2), [int]((256 - $h) / 2), $w, $h)
+          $bmp.Save("winres\icon_256.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose(); $srcImg.Dispose()
+          & (Join-Path $goBin "go-winres.exe") make --in "winres\winres.json" --arch amd64
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "0"
+        run: go test -v -count=1 ./...
+
+      - name: Build Binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: go build -tags "desktop,production" -trimpath -ldflags "-H windowsgui -s -w" -o TallyServerPro.exe .
+
+  linux:
+    name: Build & Test (Linux amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install GTK3 & WebKit2GTK Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test -v -count=1 ./...
+
+      - name: Build Binary
+        env:
+          CGO_ENABLED: "1"
+        run: go build -tags "desktop,production,webkit2_41" -trimpath -ldflags "-s -w" -o TallyServerPro .
+
+  macos:
+    name: Build & Test (macOS Universal)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test -v -count=1 ./...
+
+      - name: Build Universal Binary (arm64 + amd64)
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          GOOS=darwin GOARCH=arm64 go build -tags "desktop,production" -trimpath -ldflags "-s -w" -o TallyServerPro-arm64 .
+          GOOS=darwin GOARCH=amd64 go build -tags "desktop,production" -trimpath -ldflags "-s -w" -o TallyServerPro-amd64 .
+          lipo -create -output TallyServerPro TallyServerPro-arm64 TallyServerPro-amd64
+          lipo -info TallyServerPro

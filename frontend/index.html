@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="Dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tally Server Pro</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- PROPRIETARY FRAMELESS TITLEBAR -->
+    <header id="titlebar" class="titlebar" ondblclick="onTitlebarDblClick(event)">
+      <div class="titlebar-left">
+        <div class="brand">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/>
+            <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/>
+            <circle cx="12" cy="12" r="2" fill="currentColor"/>
+            <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/>
+            <path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/>
+          </svg>
+          <span class="brand-title">Tally Server Pro</span>
+          <span id="version-pill" class="version-pill">v2.0.0</span>
+        </div>
+        <button id="btn-lan-ip" class="lan-pill no-drag" title="Click to copy LAN IP" onclick="copyLanIP()">
+          LAN: <span id="lan-ip-text">127.0.0.1</span>
+        </button>
+      </div>
+
+      <div class="titlebar-right no-drag">
+        <button class="hdr-btn" onclick="openQRModal()" title="Web Tally QR Code">📱 QR Code</button>
+        <button id="btn-theme-toggle" class="hdr-btn" onclick="toggleThemeMode()" title="Switch Light/Dark Theme">☀️ Light</button>
+        <button class="hdr-btn" onclick="openHelpModal()" title="Help & Ports">❓ Help</button>
+        <button class="hdr-btn" onclick="openSettingsModal()" title="Preferences & Tally Management">⚙️ Settings</button>
+
+        <div class="titlebar-sep win-controls-sep"></div>
+
+        <button class="win-btn" onclick="winMinimize()" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="1" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-win-max" class="win-btn" onclick="winToggleMax()" title="Maximize" aria-label="Maximize">
+          <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+        <button class="win-btn win-close" onclick="winClose()" title="Close & Verify Shutdown" aria-label="Close">
+          <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- TOP COMPACT STATUS BAR -->
+    <section id="status-bar" class="status-bar">
+      <span class="status-bar-title">⚡ Status:</span>
+      <div id="status-chips" class="status-chips"></div>
+    </section>
+
+    <!-- MAIN TWO-COLUMN MASTER-DETAIL WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT COLUMN -->
+      <aside class="left-col">
+        <!-- SELECTOR CARD + INLINE REMOTE DISPLAYS -->
+        <div class="card selector-card">
+          <div class="segmented" id="left-filter">
+            <button class="seg-btn active" data-filter="All" onclick="setLeftFilter('All')">All</button>
+            <button class="seg-btn" data-filter="Inputs" onclick="setLeftFilter('Inputs')">Inputs</button>
+            <button class="seg-btn" data-filter="Outputs" onclick="setLeftFilter('Outputs')">Outputs</button>
+          </div>
+
+          <label class="field-label" for="server-selector">Configure Server / Function:</label>
+          <select id="server-selector" class="accent-select" onchange="onSelectLeftModule(this.value)"></select>
+
+          <!-- INLINE REMOTE DISPLAYS (I2C) -->
+          <div id="remotedisplay-section" class="rd-inline hidden">
+            <div class="card-divider"></div>
+            <div class="card-hdr">
+              <span class="card-title">Remote Displays (I2C)</span>
+              <span id="rd-status-badge" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Target Cam:</span>
+              <select id="rd-target" class="compact-select" onchange="onRemoteDisplayTargetChanged(this.value)"></select>
+            </div>
+            <div class="rd-radios" id="rd-radios">
+              <label><input type="radio" name="rd_mode" value="0" onchange="sendRemoteDisplay()"> OFF</label>
+              <label><input type="radio" name="rd_mode" value="2" onchange="sendRemoteDisplay()"> Show IP</label>
+              <label><input type="radio" name="rd_mode" value="3" onchange="sendRemoteDisplay()"> Tally Name</label>
+              <label><input type="radio" name="rd_mode" value="4" onchange="sendRemoteDisplay()"> WiFi</label>
+              <label><input type="radio" name="rd_mode" value="5" onchange="sendRemoteDisplay()"> SYS Info</label>
+              <label><input type="radio" name="rd_mode" value="6" onchange="sendRemoteDisplay()"> Message</label>
+            </div>
+            <div class="rd-msg-row">
+              <input id="rd-msg" type="text" class="text-input" placeholder="Enter Message..." maxlength="24" />
+              <button id="btn-rd-send" class="btn-emerald" disabled onclick="sendRemoteDisplay()">SEND ➤</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ACTIVE MODULE CARD SLOT -->
+        <div id="module-cards-slot">
+          <!-- 1. ATEM Tally Server + Web Tally -->
+          <div class="card module-card" data-module="ATEM Tally Server">
+            <div class="card-hdr">
+              <span class="card-title">ATEM Tally Server</span>
+              <span id="badge-server" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">UDP SYS Port:</span>
+              <input id="inp-server-port" type="number" class="text-input w-sm" value="9910" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-server" class="btn-primary full" onclick="toggleServer()">Start Server</button>
+
+            <div class="card-divider"></div>
+            <div class="input-row">
+              <span class="row-lbl">Web Port:</span>
+              <input id="inp-web-port" type="number" class="text-input w-sm" value="8080" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-web" class="btn-primary full" onclick="toggleWebServer()">Start Web Tally</button>
+            <div id="lbl-web-status" class="web-status idle">● Web Tally: Stopped</div>
+          </div>
+
+          <!-- 2. ATEM Switcher (Input) -->
+          <div class="card module-card hidden" data-module="ATEM Switcher (Input)">
+            <div class="card-hdr">
+              <span class="card-title">ATEM Switcher (Input)</span>
+              <span id="badge-atem" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Switcher IP:</span>
+              <input id="inp-atem-host" type="text" class="text-input w-md" value="192.168.10.240" />
+            </div>
+            <button id="btn-toggle-atem" class="btn-primary full" onclick="toggleAtem()">Connect ATEM</button>
+          </div>
+
+          <!-- 3. vMix Integration -->
+          <div class="card module-card hidden" data-module="vMix Integration">
+            <div class="card-hdr">
+              <span class="card-title">vMix Integration</span>
+              <span id="badge-vmix" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Server IP:</span>
+              <input id="inp-vmix-host" type="text" class="text-input w-md" value="127.0.0.1" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Tally Port:</span>
+              <input id="inp-vmix-port" type="number" class="text-input w-sm" value="8099" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-vmix" class="btn-primary full" onclick="toggleVmix()">Connect vMix</button>
+          </div>
+
+          <!-- 4. OBS Integration -->
+          <div class="card module-card hidden" data-module="OBS Integration">
+            <div class="card-hdr">
+              <span class="card-title">OBS Integration</span>
+              <span id="badge-obs" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Server IP:</span>
+              <input id="inp-obs-host" type="text" class="text-input w-md" value="127.0.0.1" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">OBS WebSocket Port:</span>
+              <input id="inp-obs-port" type="number" class="text-input w-sm" value="4455" min="1" max="65535" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">OBS WebSocket Pass:</span>
+              <input id="inp-obs-pass" type="password" class="text-input w-md" placeholder="Password" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">OBS Cam Type:</span>
+              <select id="inp-obs-match" class="compact-select w-md" onchange="onObsMatchChanged(this.value)">
+                <option value="Auto">Auto</option>
+                <option value="Scenes">Scenes</option>
+                <option value="Video Sources">Video Sources</option>
+              </select>
+            </div>
+            <button id="btn-toggle-obs" class="btn-primary full" onclick="toggleObs()">Connect OBS</button>
+          </div>
+
+          <!-- 5. Roland Switcher (Input) -->
+          <div class="card module-card hidden" data-module="Roland Switcher (Input)">
+            <div class="card-hdr">
+              <span class="card-title">Roland Switcher (Input)</span>
+              <span id="badge-roland" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Switcher IP:</span>
+              <input id="inp-roland-host" type="text" class="text-input w-md" value="192.168.1.100" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">TCP Port:</span>
+              <input id="inp-roland-port" type="number" class="text-input w-sm" value="8023" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-roland" class="btn-primary full" onclick="toggleRoland()">Connect Roland</button>
+          </div>
+
+          <!-- 6. Hollyland / TSL UMD (Output) -->
+          <div class="card module-card hidden" data-module="Hollyland / TSL UMD (Output)">
+            <div class="card-hdr">
+              <span class="card-title">Hollyland / TSL UMD (Output)</span>
+              <span id="badge-tsl" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Target IP:</span>
+              <input id="inp-tsl-host" type="text" class="text-input w-md" value="255.255.255.255" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">TSL Port:</span>
+              <input id="inp-tsl-port" type="number" class="text-input w-sm" value="8900" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-tsl" class="btn-primary full" onclick="toggleTsl()">Enable TSL 3.1 (Hollyland)</button>
+          </div>
+
+          <!-- 7. OSC Universal Bridge (In/Out) -->
+          <div class="card module-card hidden" data-module="OSC Universal Bridge (In/Out)">
+            <div class="card-hdr">
+              <span class="card-title">OSC Universal Bridge (In/Out)</span>
+              <span id="badge-osc" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Target IP:</span>
+              <input id="inp-osc-host" type="text" class="text-input w-md" value="255.255.255.255" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Send Port:</span>
+              <input id="inp-osc-port" type="number" class="text-input w-sm" value="9000" min="1" max="65535" />
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Listen Port:</span>
+              <input id="inp-osc-listen" type="number" class="text-input w-sm" value="8000" min="1" max="65535" />
+            </div>
+            <button id="btn-toggle-osc" class="btn-primary full" onclick="toggleOsc()">Enable OSC Bridge</button>
+          </div>
+
+          <!-- 8. USB Serial & Relays (Output) -->
+          <div class="card module-card hidden" data-module="USB Serial & Relays (Output)">
+            <div class="card-hdr">
+              <span class="card-title">USB Serial &amp; Relays (Output)</span>
+              <span id="badge-serial" class="status-badge idle">● Idle</span>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">COM Port:</span>
+              <div class="inline-pair">
+                <select id="inp-serial-port" class="compact-select w-sm"></select>
+                <button class="btn-icon" onclick="refreshSerialPorts()" title="Refresh COM ports">🔄</button>
+              </div>
+            </div>
+            <div class="input-row">
+              <span class="row-lbl">Protocol:</span>
+              <select id="inp-serial-proto" class="compact-select w-md">
+                <option value="Arduino">Arduino</option>
+                <option value="USB_Relay">USB_Relay</option>
+              </select>
+            </div>
+            <button id="btn-toggle-serial" class="btn-primary full" onclick="toggleSerial()">Enable USB Serial</button>
+          </div>
+        </div>
+      </aside>
+
+      <div id="split-main-v" class="splitter splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize • Double-click to reset"></div>
+
+      <!-- RIGHT COLUMN -->
+      <section class="right-col">
+        <div class="right-hdr">
+          <h2>🎥 TALLY CONTROL PANEL</h2>
+          <div class="right-actions">
+            <button class="btn-outline" onclick="clearAllTallies()">🧹 Clear All</button>
+            <button id="btn-add-row" class="btn-outline-accent" onclick="addTallyRow()">➕ Add Tally Light Row</button>
+          </div>
+        </div>
+
+        <!-- TALLY TABLE -->
+        <div class="table-header">
+          <div class="col-idx">#</div>
+          <div class="col-scene">Scene Name</div>
+          <div class="col-led1">Main Tally (LED 1)</div>
+          <div class="col-led2">LED Auxiliar</div>
+          <div class="col-status">Status</div>
+          <div class="col-del"></div>
+        </div>
+        <div class="table-sep"></div>
+
+        <div id="tally-rows-scroll" class="tally-rows-scroll"></div>
+
+        <div id="split-right-h" class="splitter splitter-h" role="separator" aria-orientation="horizontal" title="Drag to resize • Double-click to reset"></div>
+
+        <!-- BOTTOM PANELS -->
+        <div class="bottom-cards">
+          <div class="card compact-card">
+            <div class="card-hdr">
+              <span class="card-title">Web Tally Clients</span>
+              <span id="web-clients-count" class="count-pill">0</span>
+            </div>
+            <div id="web-clients-list" class="web-clients-list">
+              <div class="empty-hint">No Web Clients Connected</div>
+            </div>
+          </div>
+
+          <div id="split-bottom-v" class="splitter splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize • Double-click to reset"></div>
+
+          <div class="card compact-card">
+            <div class="card-hdr">
+              <span class="card-title">Active Network Clients</span>
+            </div>
+            <pre id="active-clients-box" class="clients-console">Waiting for connections...</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: SETTINGS & TALLY MANAGEMENT -->
+  <div id="modal-settings" class="modal-backdrop hidden" onclick="closeModalOnBackdrop(event, 'modal-settings')">
+    <div class="modal-panel modal-lg">
+      <div class="modal-hdr">
+        <h3>⚙️ Preferences &amp; Tally Management</h3>
+        <button class="btn-close-x" onclick="closeModal('modal-settings')">✕</button>
+      </div>
+      <div class="modal-two-col">
+        <div class="modal-box scroll-y">
+          <h4>Preferences</h4>
+          <div class="prefs-list">
+            <label class="chk-row"><input type="checkbox" id="pref-save-exit" onchange="savePreferences()" /> Save Config on Exit</label>
+            <label class="chk-row"><input type="checkbox" id="pref-save-win" onchange="savePreferences()" /> Save Window Sizes</label>
+            <label class="chk-row"><input type="checkbox" id="pref-rd-mode" onchange="savePreferences()" /> Enable Remote Displays</label>
+            <label class="chk-row"><input type="checkbox" id="pref-touch-mode" onchange="savePreferences()" /> Enable Touchscreen Mode</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-server" onchange="savePreferences()" /> AutoStart Server</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-web" onchange="savePreferences()" /> AutoStart WebTallys Server</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-obs" onchange="savePreferences()" /> Auto Connect OBS</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-vmix" onchange="savePreferences()" /> Auto Connect vMix</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-atem" onchange="savePreferences()" /> Auto Connect ATEM Switcher</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-roland" onchange="savePreferences()" /> Auto Connect Roland Switcher</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-tsl" onchange="savePreferences()" /> Auto Enable TSL 3.1 (Hollyland)</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-osc" onchange="savePreferences()" /> Auto Enable OSC Bridge</label>
+            <label class="chk-row"><input type="checkbox" id="pref-auto-serial" onchange="savePreferences()" /> Auto Enable USB Serial</label>
+          </div>
+          <div class="input-row mt-8">
+            <span class="row-lbl">UI Theme Mode:</span>
+            <select id="pref-theme" class="compact-select w-sm" onchange="savePreferences()">
+              <option value="Dark">Dark</option>
+              <option value="Light">Light</option>
+              <option value="System">System</option>
+            </select>
+          </div>
+          <div class="card-divider"></div>
+          <div class="about-meta">
+            Version: <span id="about-version">v2.0.0</span> Native (Go + WebView)<br />
+            Max Capacity: up to 41 Tally Lights<br />
+            Developed by: Paulo Fernando
+          </div>
+          <button class="btn-primary full mt-8" onclick="openQRModal()">📱 Web QR Code</button>
+        </div>
+
+        <div class="modal-box">
+          <h4>📡 Tally Management</h4>
+          <select id="mgmt-tally-select" class="compact-select full" onchange="fetchTallyDiagnostics()"></select>
+          <div id="mgmt-tally-info" class="diag-box">Select a Tally Light to view details</div>
+          <div class="diag-actions">
+            <button class="btn-outline flex-1" onclick="fetchTallyDiagnostics()">Update Info</button>
+            <button id="btn-ota-update" class="btn-emerald flex-1" disabled onclick="openOtaUpdate()">🚀 Firmware Update</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-ftr">
+        <button class="btn-primary" onclick="closeModal('modal-settings')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: QR CODE -->
+  <div id="modal-qr" class="modal-backdrop hidden" onclick="closeModalOnBackdrop(event, 'modal-qr')">
+    <div class="modal-panel modal-sm">
+      <div class="modal-hdr">
+        <h3>📱 Web Tally QR Code</h3>
+        <button class="btn-close-x" onclick="closeModal('modal-qr')">✕</button>
+      </div>
+      <div class="qr-body">
+        <div class="qr-caption">Scan to connect</div>
+        <div id="qr-url" class="qr-url" onclick="copyQrUrl()"></div>
+        <div class="qr-frame">
+          <img id="qr-img" alt="Web Tally QR Code" />
+        </div>
+        <div id="qr-warn" class="qr-warn hidden">Web Tally is currently stopped</div>
+      </div>
+      <div class="modal-ftr">
+        <button class="btn-primary" onclick="closeModal('modal-qr')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HELP -->
+  <div id="modal-help" class="modal-backdrop hidden" onclick="closeModalOnBackdrop(event, 'modal-help')">
+    <div class="modal-panel modal-md">
+      <div class="modal-hdr">
+        <h3>❓ Help &amp; Information</h3>
+        <button class="btn-close-x" onclick="closeModal('modal-help')">✕</button>
+      </div>
+      <div class="help-body scroll-y">
+        <p><strong>🚀 Scene Matching (OBS / vMix):</strong><br />Ensure the 'Scene Name' in the table matches your OBS Scene or Source name (or select 'Auto', 'Scenes', or 'Video Sources').</p>
+        <p><strong>📡 Supported Protocols &amp; Default Ports:</strong><br />
+          • ATEM Tally Server (UDP Out - ESP8266/ESP32): <code>9910</code><br />
+          • Web Tally Server (HTTP / Native WebSocket): <code>8080</code><br />
+          • Blackmagic ATEM Hardware Switcher (UDP In): <code>9910</code><br />
+          • OBS Studio WebSocket 5.x (TCP In): <code>4455</code><br />
+          • vMix Tally Bridge (TCP In): <code>8099</code><br />
+          • Roland Video Switcher (TCP In): <code>8023</code><br />
+          • Hollyland / TSL UMD v3.1 (UDP Out): <code>8900</code><br />
+          • OSC Universal Bridge (UDP Out / In): <code>9000 / 8000</code><br />
+          • USB Serial &amp; Hardware Relays (COM Port): Arduino / USB_Relay
+        </p>
+        <p><strong>🛡️ Firewall &amp; Network Note:</strong><br />Allow TCP <code>8080</code> (Web Tally) and UDP <code>9910 / 8900 / 9000 / 8000</code> in Windows Firewall for external devices on your LAN.</p>
+        <p><strong>📱 Mobile Web Tally Tips:</strong><br />Click '📱 QR Code' in the titlebar to connect smartphones quickly. The mobile client uses pure WebSockets and keeps Screen Wake Lock active automatically.</p>
+        <p><strong>📝 Credits &amp; Open Source Libraries:</strong><br />
+          ATEM libraries for Arduino by SKAARHOJ (<a href="#" onclick="openUrl('https://github.com/kasperskaarhoj/SKAARHOJ-Open-Engineering')">GitHub</a>)<br />
+          Based on ATEM_Wireless_Tally_Light &amp; ATEM_tally_light_with_ESP8266
+        </p>
+      </div>
+      <div class="modal-ftr">
+        <button class="btn-primary" onclick="closeModal('modal-help')">Got it!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

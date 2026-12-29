@@ -1,8 +1,9 @@
 # ==============================================================================
-# Tally Server Pro - Isolated Build Script
+# Tally Server Pro v2.0 - Isolated Go + Wails Build Script
 # ==============================================================================
-# Builds the standalone Windows Executable using an external temp directory
-# to prevent Dropbox synchronization file locks.
+# Runs tests and compiles the standalone Windows Executable (CGO_ENABLED=0)
+# inside %TEMP% to prevent Google Drive synchronization file locks.
+# Preserves dist/config.json if present.
 # ==============================================================================
 
 $ErrorActionPreference = "Stop"
@@ -17,54 +18,79 @@ if (Test-Path $ExternalTempDir) {
 }
 New-Item -ItemType Directory -Path $ExternalTempDir -Force | Out-Null
 
-# Copy source and asset files to external temp directory
-Copy-Item -Path (Join-Path $ProjectDir "*.py") -Destination $ExternalTempDir
-Copy-Item -Path (Join-Path $ProjectDir "*.ico") -Destination $ExternalTempDir
-Copy-Item -Path (Join-Path $ProjectDir "*.png") -Destination $ExternalTempDir
-Copy-Item -Path (Join-Path $ProjectDir "static") -Destination $ExternalTempDir -Recurse
+# Copy Go sources, embedded frontend, and Windows resources to external temp directory
+Copy-Item -Path (Join-Path $ProjectDir "go.mod") -Destination $ExternalTempDir
+Copy-Item -Path (Join-Path $ProjectDir "go.sum") -Destination $ExternalTempDir
+Copy-Item -Path (Join-Path $ProjectDir "*.go") -Destination $ExternalTempDir
+Copy-Item -Path (Join-Path $ProjectDir "Tally.png") -Destination $ExternalTempDir
+Copy-Item -Path (Join-Path $ProjectDir "internal") -Destination $ExternalTempDir -Recurse
+Copy-Item -Path (Join-Path $ProjectDir "frontend") -Destination $ExternalTempDir -Recurse
+Copy-Item -Path (Join-Path $ProjectDir "winres") -Destination $ExternalTempDir -Recurse
 
-# Execute PyInstaller in external temp folder
 $prevPwd = Get-Location
 try {
     Set-Location $ExternalTempDir
+    $env:CGO_ENABLED = "0"
+    $env:GOOS = "windows"
+    $env:GOARCH = "amd64"
 
-    Write-Host ">>> Running PyInstaller build..."
-    $pyInstallerArgs = @(
-        "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-        "--icon", "Tally.ico",
-        "--add-data", "static;static",
-        "--add-data", "Tally.ico;.",
-        "--add-data", "Tally.png;.",
-        "--add-data", "Config.ico;.",
-        "--add-data", "Config.png;.",
-        "--add-data", "Help.ico;.",
-        "--add-data", "Help.png;.",
-        "--hidden-import", "qrcode",
-        "--hidden-import", "qrcode.image.pil",
-        "--hidden-import", "PIL._tkinter_finder"
-    )
-    python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('serial') else 1)"
-    if ($LASTEXITCODE -eq 0) {
-        $pyInstallerArgs += @("--hidden-import", "serial", "--hidden-import", "serial.tools.list_ports")
+    # Ensure go-winres is available for icon, PerMonitorV2 manifest, and version resource embedding
+    $goBinDir = Join-Path (go env GOPATH) "bin"
+    $winresExe = Join-Path $goBinDir "go-winres.exe"
+    if (!(Test-Path $winresExe)) {
+        Write-Host ">>> Installing go-winres..."
+        go install github.com/tc-hib/go-winres@latest
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to install go-winres"
+        }
     }
-    $pyInstallerArgs += @("--name", "TallyServerPro", "app.py")
-    & python @pyInstallerArgs
+
+    Write-Host ">>> Preparing 256x256 icon & generating Windows .syso resources..."
+    Add-Type -AssemblyName System.Drawing
+    $srcImg = [System.Drawing.Image]::FromFile((Join-Path $ExternalTempDir "Tally.png"))
+    $bmp = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $scale = [Math]::Min(256.0 / $srcImg.Width, 256.0 / $srcImg.Height)
+    $w = [int][Math]::Round($srcImg.Width * $scale)
+    $h = [int][Math]::Round($srcImg.Height * $scale)
+    $x = [int]((256 - $w) / 2)
+    $y = [int]((256 - $h) / 2)
+    $g.DrawImage($srcImg, $x, $y, $w, $h)
+    $bmp.Save((Join-Path $ExternalTempDir "winres\icon_256.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose()
+    $bmp.Dispose()
+    $srcImg.Dispose()
+
+    & $winresExe make --in "winres\winres.json" --arch amd64
     if ($LASTEXITCODE -ne 0) {
-        throw "PyInstaller failed with exit code $LASTEXITCODE"
+        throw "go-winres failed with exit code $LASTEXITCODE"
     }
 
-    # Copy output executable back to project dist folder
+    Write-Host ">>> Running Go unit & integration tests..."
+    go test -v -count=1 ./...
+    if ($LASTEXITCODE -ne 0) {
+        throw "Go tests failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host ">>> Compiling TallyServerPro.exe (Wails v2 + WebView2, Pure Go)..."
+    New-Item -ItemType Directory -Path (Join-Path $ExternalTempDir "dist") -Force | Out-Null
+    $BuiltExe = Join-Path $ExternalTempDir "dist\TallyServerPro.exe"
+    go build -tags "desktop,production" -trimpath -ldflags "-H windowsgui -s -w" -o $BuiltExe .
+    if ($LASTEXITCODE -ne 0) {
+        throw "go build failed with exit code $LASTEXITCODE"
+    }
+
     if (!(Test-Path $DistDir)) {
         New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
     }
+    $TargetExe = Join-Path $DistDir "TallyServerPro.exe"
+    Copy-Item -Path $BuiltExe -Destination $TargetExe -Force
 
-    $BuiltExe = Join-Path $ExternalTempDir "dist\TallyServerPro.exe"
-    if (Test-Path $BuiltExe) {
-        Copy-Item -Path $BuiltExe -Destination (Join-Path $DistDir "TallyServerPro.exe") -Force
-        Write-Host ">>> SUCCESS: Executable generated at: $DistDir\TallyServerPro.exe" -ForegroundColor Green
-    } else {
-        throw "Executable was not generated at $BuiltExe"
-    }
+    $sizeMB = [math]::Round((Get-Item $TargetExe).Length / 1MB, 2)
+    Write-Host ">>> SUCCESS: Executable generated at: $TargetExe ($sizeMB MB)" -ForegroundColor Green
 }
 finally {
     Set-Location $prevPwd

@@ -4,11 +4,12 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.2.0   | :white_check_mark: |
+| 2.0.0   | :white_check_mark: |
+| 1.2.0   | :x:                |
 | 1.0.2   | :x:                |
 | 1.0.1   | :x:                |
 | 1.0.0   | :x:                |
 
 ## Reporting a Vulnerability
 
-use e-mail: atemtally@gandget.com to report any security issues corrections can be seen on future versions of app executables or source code.
+Use e-mail: atemtally@gandget.com to report any security issues. Corrections will be included in future versions of the app executables and source code.
